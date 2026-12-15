@@ -2,6 +2,32 @@
 
 A reproducible validation lab for European vanilla options under constant volatility, continuously compounded rates and a continuous dividend yield. All prices are per unit of the underlying. All experiment inputs are synthetic.
 
+## Verified v1.1.0 results
+
+[Release v1.1.0](https://github.com/heytt-satra/optionlab-validation/releases/tag/v1.1.0) · [Release build](https://github.com/heytt-satra/optionlab-validation/actions/runs/49531510689) · [GitHub-hosted validation](https://github.com/heytt-satra/optionlab-validation/actions/runs/49531830104) · [Offline HTML report](https://github.com/heytt-satra/optionlab-validation/releases/download/v1.1.0/OptionLab-v1.1.0-report.html) · [Full validation archive](https://github.com/heytt-satra/optionlab-validation/releases/download/v1.1.0/OptionLab-v1.1.0-validation.zip)
+
+**The independent study passed at 94.86% coverage.** Each trial priced a one-year call with spot and strike 100, volatility 20%, rate 5% and zero yield. A hit means the nominal 95% Monte Carlo price interval included the Black–Scholes price of 10.450584. The last column measures uncertainty in the hit rate.
+
+| Controlled estimator, 16,384 production paths | Hits / trials | Observed coverage | 95% Wilson interval |
+| --- | ---: | ---: | ---: |
+| Original v1.0.0 grid | 117 / 128 | 91.41% | 85.27%–95.13% |
+| Expanded v1.1.0 grid, including the original trials | 476 / 512 | 92.97% | 90.42%–94.88% |
+| Independent v1.1.0 calibration | 9,486 / 10,000 | 94.86% | 94.41%–95.28% |
+
+The expanded grid still falls below nominal coverage and its Wilson interval narrowly excludes 95%. The 384 added trials contributed 359 hits. The separate study used fresh draws and a larger sample to check whether the shortfall persisted. Its empirical standard deviation of price estimates was **0.021702**, close to the root mean square of the reported standard errors, **0.021624**. Of the 514 misses, 236 intervals lay below the reference price and 278 above. All trials produced usable intervals. The evidence is consistent with sampling variation in the original result. We kept the pricing and interval formulas unchanged.
+
+The cloud run passed all 20 numerical checks and the separate calibration check. It recorded 13,824 grid trials across 27 comparisons plus 10,000 calibration trials. The downloaded results agreed with the local run, including the original 128-trial sequence for this comparison. The maximum absolute price difference across 48 contracts against QuantLib was 4.62 × 10⁻¹⁴.
+
+[Python wheel](https://github.com/heytt-satra/optionlab-validation/releases/download/v1.1.0/optionlab_validation-1.1.0-py3-none-any.whl) · [Image digest](https://github.com/heytt-satra/optionlab-validation/releases/download/v1.1.0/image.txt) · [Wheel and image receipt checksums](https://github.com/heytt-satra/optionlab-validation/releases/download/v1.1.0/SHA256SUMS)
+
+The runner used `ghcr.io/heytt-satra/optionlab-validation@sha256:537b5341a2bcfc53eaec1aceff97668695fc286bae13bb6dfa45f771353622b6`. The validation archive SHA-256 is `1d7d7dda62802c63713912622cfae63af082e75536f1f074edef96d9b663d87c`. With v1.1.0 installed, verify the archived evidence from an authenticated checkout.
+
+```sh
+gh release download v1.1.0 -p OptionLab-v1.1.0-validation.zip
+python -m zipfile -e OptionLab-v1.1.0-validation.zip runs/v1.1.0
+optionlab verify runs/v1.1.0/validation
+```
+
 ## Why the original coverage was 91.4%
 
 A nominal 95% price interval has a long-run coverage target. Its observed hit rate varies across finite sets of trials. In v1.0.0 the controlled one-year at-the-money call produced **117 hits out of 128**. Seven intervals ended below the analytic price and four started above it. Under a 95% hit probability the standard deviation of a 128-trial proportion is 1.93 percentage points. The exact probability of 117 or fewer hits is 5.66% for a fixed comparison. The two-sided exact binomial p-value is 0.0675. The case was highlighted from a grid of 27 comparisons, so these original probabilities are descriptive.
@@ -57,6 +83,7 @@ optionlab verify runs/release/validation
 7. Run 28 tests, tag the release and verify the downloaded wheel and digest receipt against their checksums. Dispatch the full validation on a fresh runner using the tagged image.
 8. Verify the downloaded archive, compare the installed source hashes against the wheel and tagged checkout, recompute the 48 reference prices and Greeks with QuantLib, and reconcile the Linux and Windows experiments. Attach the report and original archive to the release and verify both downloads byte for byte.
 9. Reproduce the 117 hits, independently check every endpoint, retain the original grid stream and add a disjoint 10,000-trial calibration study. Verify observation counts, seeds, interval endpoints, miss direction, coverage, uncertainty and the decision from the recorded evidence.
+10. Run 36 tests and publish v1.1.0. Pull the released image by digest on GitHub Actions, repeat the expanded grid and calibration, then recompute the hit counts and Wilson limits from the downloaded trials. Compare with local results, check the original trial sequence, and verify both release downloads byte for byte.
 
 ## Quick start
 
