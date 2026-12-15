@@ -2,6 +2,42 @@
 
 A reproducible validation lab for European vanilla options under constant volatility, continuously compounded rates and a continuous dividend yield. All prices are per unit of the underlying. All experiment inputs are synthetic.
 
+[Release v1.0.0](https://github.com/heytt-satra/optionlab-validation/releases/tag/v1.0.0) · [Download the offline report](https://github.com/heytt-satra/optionlab-validation/releases/download/v1.0.0/OptionLab-v1.0.0-report.html) · [Full validation archive](https://github.com/heytt-satra/optionlab-validation/releases/download/v1.0.0/OptionLab-v1.0.0-validation.zip) · [Release build](https://github.com/heytt-satra/optionlab-validation/actions/runs/49460912328) · [Hosted validation](https://github.com/heytt-satra/optionlab-validation/actions/runs/49461218614)
+
+## Verified release results
+
+The GitHub-hosted run passed **20 numerical checks** across 48 grid contracts and 3,456 Monte Carlo trials. The release used Python 3.12.16, NumPy 2.3.1, SciPy 1.16.1 and seed 17. The reference run on Windows and the Linux release agreed on all 27 comparisons of RMSE, bias, coverage, mean standard error and variance ratios within a relative tolerance of 1e−9 and an absolute tolerance of 1e−11.
+
+For a one-year European call with spot and strike 100, volatility 20%, rate 5% and zero yield, the analytic price was **10.450584**. The 2,048-step tree returned **10.449607**. A separate controlled Monte Carlo quote using 65,536 production paths returned **10.460845** with a 95% interval of **[10.440012, 10.481678]**.
+
+The replication study below used 16,384 production paths and 128 independent trials per row. The final column divides plain sample variance by estimator sample variance, then charges for 2,048 pilot paths when applicable. Values above 1 indicate lower estimated variance per path budget.
+
+| Contract | Estimator | Price RMSE | 95% interval coverage | Cost-adjusted ratio |
+| --- | --- | ---: | ---: | ---: |
+| At-the-money call | Plain | 0.122619 | 96.1% | 1.00× |
+| At-the-money call | Antithetic | 0.072827 | 96.9% | 2.81× |
+| At-the-money call | Antithetic + stock control | 0.024622 | 91.4% | 21.90× |
+| Out-of-the-money put | Plain | 0.054579 | 96.1% | 1.00× |
+| Out-of-the-money put | Antithetic | 0.046850 | 96.1% | 1.36× |
+| Out-of-the-money put | Antithetic + stock control | 0.019708 | 93.8% | 6.74× |
+| Dividend-paying call | Plain | 0.216192 | 97.7% | 1.00× |
+| Dividend-paying call | Antithetic | 0.234191 | 94.5% | 0.85× |
+| Dividend-paying call | Antithetic + stock control | 0.020876 | 93.8% | 93.36× |
+
+The controlled estimator had the lowest observed RMSE for each of these contracts. Its at-the-money intervals covered the reference price in 117 of 128 trials, or 91.4%. The Wilson interval for the coverage rate was 85.3%–95.1%. For the dividend-paying call, antithetic sampling alone had higher empirical RMSE than plain sampling in this run. These results illustrate why both error and coverage are retained for each contract.
+
+Across the 48 grid contracts, the largest absolute price difference from an independent QuantLib 1.40 calculation was 4.62 × 10⁻¹⁴. Both analytic and tree prices satisfied the no-arbitrage bounds. The maximum absolute errors of the default finite-difference Delta and Vega against their analytic values were 3.23 × 10⁻⁶ and 5.29 × 10⁻⁶ respectively. At 4,096 steps the largest absolute tree error among the three convergence cases was 0.0004882.
+
+**Release files** · [Python wheel](https://github.com/heytt-satra/optionlab-validation/releases/download/v1.0.0/optionlab_validation-1.0.0-py3-none-any.whl) · [Image digest](https://github.com/heytt-satra/optionlab-validation/releases/download/v1.0.0/image.txt) · [Wheel and digest checksums](https://github.com/heytt-satra/optionlab-validation/releases/download/v1.0.0/SHA256SUMS)
+
+The validation archive SHA-256 is `411663a1475134aab4aff3d4f1aa55e1924ebb3625a8ab2c45dc314fc189488a`. After installing the package, reproduce the integrity check from an authenticated checkout.
+
+```sh
+gh release download v1.0.0 -p OptionLab-v1.0.0-validation.zip
+python -m zipfile -e OptionLab-v1.0.0-validation.zip runs/release
+optionlab verify runs/release/validation
+```
+
 ## Build journal
 
 1. Establish the pricing contract, package metadata and independent reference dependency. Time is in years. Rates and volatility are decimal fractions. Vega measures a unit change in volatility.
@@ -10,6 +46,8 @@ A reproducible validation lab for European vanilla options under constant volati
 4. Add a JSON quote CLI, 48-contract grid, adjacent-step tree study, bump sweep and independent replication study with Wilson coverage intervals. Save raw trials and an offline report in a new directory, then verify checksums and reconcile summaries.
 5. Build a non-root Linux image with pinned dependencies. Run regression tests in a separate build stage, smoke-test the installed CLI on a read-only filesystem and publish the wheel, image digest, provenance and SBOM. The hosted job pulls by digest and preserves the evidence.
 6. Check put–call parity against the actual simulated stock and its analytic sampling error. Exercise missing-trial detection, test bump sensitivity and add a side-by-side Greek comparison to the HTML report.
+7. Run 28 tests, tag the release and verify the downloaded wheel and digest receipt against their checksums. Dispatch the full validation on a fresh runner using the tagged image.
+8. Verify the downloaded archive, compare the installed source hashes against the wheel and tagged checkout, recompute the 48 reference prices and Greeks with QuantLib, and reconcile the Linux and Windows experiments. Attach the report and original archive to the release and verify both downloads byte for byte.
 
 ## Quick start
 
