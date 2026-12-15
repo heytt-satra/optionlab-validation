@@ -1,0 +1,65 @@
+name: Hosted pricing validation
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Published version
+        default: v1.0.0
+        required: true
+      repetitions:
+        description: Independent trials per cell
+        type: choice
+        options: ["32", "128", "512"]
+        default: "128"
+      seed:
+        description: Nonnegative integer seed
+        default: "17"
+        required: true
+permissions:
+  contents: read
+  packages: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Validate inputs
+        env:
+          TAG: ${{ inputs.release }}
+          SEED: ${{ inputs.seed }}
+          REPS: ${{ inputs.repetitions }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$SEED" =~ ^[0-9]{1,12}$ ]]
+          [[ "$REPS" =~ ^(32|128|512)$ ]]
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: refs/tags/${{ inputs.release }}
+          persist-credentials: false
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify image receipt and run the offline study
+        env:
+          TAG: ${{ inputs.release }}
+          SEED: ${{ inputs.seed }}
+          REPS: ${{ inputs.repetitions }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "$TAG" -p image.txt -p SHA256SUMS
+          sha256sum -c --ignore-missing SHA256SUMS
+          image=$(cat image.txt)
+          [[ "${image%@*}" == "ghcr.io/$GITHUB_REPOSITORY" && "${image##*@}" =~ ^sha256:[a-f0-9]{64}$ ]]
+          docker pull "$image"
+          bash ops/run.sh "$image" "$RUNNER_TEMP/study" "$REPS" "$SEED"
+          git rev-parse HEAD > "$RUNNER_TEMP/study/revision.txt"
+          echo "Verified release $TAG with $REPS replications per cell and seed $SEED." >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: optionlab-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/study/
+          retention-days: 30
+          if-no-files-found: error

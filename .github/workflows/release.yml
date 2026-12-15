@@ -1,0 +1,81 @@
+name: Price, validate and release
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["README.md"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - name: Cross-check against QuantLib and run numerical tests
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        with:
+          context: .
+          target: test
+          cache-from: type=gha,scope=optionlab
+          cache-to: type=gha,mode=max,scope=optionlab
+      - name: Load production image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        with:
+          context: .
+          target: runtime
+          load: true
+          tags: optionlab:ci
+      - name: Exercise the offline CLI and verify the smoke report
+        run: bash ops/run.sh optionlab:ci "$RUNNER_TEMP/smoke" 16 17
+  publish:
+    needs: verify
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      packages: write
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push image, SBOM and provenance
+        id: image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        with:
+          context: .
+          target: runtime
+          push: true
+          tags: ghcr.io/${{ github.repository }}:${{ github.ref_name }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=optionlab
+          sbom: true
+          provenance: mode=max
+      - name: Pull by digest, smoke test and publish the wheel
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          image="ghcr.io/$GITHUB_REPOSITORY@$DIGEST"
+          docker pull "$image"
+          bash ops/run.sh "$image" "$RUNNER_TEMP/release-test" 16 17
+          mkdir assets
+          id=$(docker create "$image")
+          docker cp "$id:/opt/wheels/." assets/
+          docker rm "$id"
+          test -f "assets/optionlab_validation-${GITHUB_REF_NAME#v}-py3-none-any.whl"
+          cp "$RUNNER_TEMP/release-test/image.txt" assets/
+          (cd assets && sha256sum *.whl image.txt > SHA256SUMS)
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes
+          fi
+          gh release upload "$GITHUB_REF_NAME" assets/* --clobber
+          gh release edit "$GITHUB_REF_NAME" --draft=false
