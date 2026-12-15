@@ -2,9 +2,17 @@
 
 A reproducible validation lab for European vanilla options under constant volatility, continuously compounded rates and a continuous dividend yield. All prices are per unit of the underlying. All experiment inputs are synthetic.
 
-[Release v1.0.0](https://github.com/heytt-satra/optionlab-validation/releases/tag/v1.0.0) · [Download the offline report](https://github.com/heytt-satra/optionlab-validation/releases/download/v1.0.0/OptionLab-v1.0.0-report.html) · [Full validation archive](https://github.com/heytt-satra/optionlab-validation/releases/download/v1.0.0/OptionLab-v1.0.0-validation.zip) · [Release build](https://github.com/heytt-satra/optionlab-validation/actions/runs/49460912328) · [Hosted validation](https://github.com/heytt-satra/optionlab-validation/actions/runs/49461218614)
+## Why the original coverage was 91.4%
 
-## Verified release results
+A nominal 95% price interval has a long-run coverage target. Its observed hit rate varies across finite sets of trials. In v1.0.0 the controlled one-year at-the-money call produced **117 hits out of 128**. Seven intervals ended below the analytic price and four started above it. Under a 95% hit probability the standard deviation of a 128-trial proportion is 1.93 percentage points. The exact probability of 117 or fewer hits is 5.66% for a fixed comparison. The two-sided exact binomial p-value is 0.0675. The case was highlighted from a grid of 27 comparisons, so these original probabilities are descriptive.
+
+The original 95% Wilson interval for the hit rate was 85.27%–95.13%. The regression test independently reconstructs all 128 estimates and endpoints from the raw Gaussian shocks. Each trial estimates its stock coefficient on 1,024 independent pilot pairs. It then estimates the residual standard error from 8,192 independent production **pair averages** with 8,191 degrees of freedom. Because the control is centered and the pilot independent, the conditional expected price is the same for every fitted coefficient. That independence makes the conditional standard error appropriate. The Student-t interval remains an approximation for non-normal residuals. [Independent reconstruction](tests/test_coverage.py)
+
+Version 1.1.0 adds a **separate calibration check**. With the contract, pilot, path count, price interval formula and seed 17 held fixed, stream 911 supplies 10,000 new trials. Stream 910 retains the original trials in the expanded 512-trial grid. The calibration criterion was fixed before measuring the new stream. Its entire 95% Wilson interval must lie within 94%–96%, a one-percentage-point tolerance around nominal coverage. A failed check preserves the evidence and exits nonzero. The result applies to this contract, estimator and production budget. Rerunning the same streams on another machine checks reproducibility and adds no independent observations.
+
+## Historical v1.0.0 benchmark
+
+[Release v1.0.0](https://github.com/heytt-satra/optionlab-validation/releases/tag/v1.0.0) · [Download the offline report](https://github.com/heytt-satra/optionlab-validation/releases/download/v1.0.0/OptionLab-v1.0.0-report.html) · [Full validation archive](https://github.com/heytt-satra/optionlab-validation/releases/download/v1.0.0/OptionLab-v1.0.0-validation.zip) · [Release build](https://github.com/heytt-satra/optionlab-validation/actions/runs/49460912328) · [Hosted validation](https://github.com/heytt-satra/optionlab-validation/actions/runs/49461218614)
 
 The GitHub-hosted run passed **20 numerical checks** across 48 grid contracts and 3,456 Monte Carlo trials. The release used Python 3.12.16, NumPy 2.3.1, SciPy 1.16.1 and seed 17. The reference run on Windows and the Linux release agreed on all 27 comparisons of RMSE, bias, coverage, mean standard error and variance ratios within a relative tolerance of 1e−9 and an absolute tolerance of 1e−11.
 
@@ -48,6 +56,7 @@ optionlab verify runs/release/validation
 6. Check put–call parity against the actual simulated stock and its analytic sampling error. Exercise missing-trial detection, test bump sensitivity and add a side-by-side Greek comparison to the HTML report.
 7. Run 28 tests, tag the release and verify the downloaded wheel and digest receipt against their checksums. Dispatch the full validation on a fresh runner using the tagged image.
 8. Verify the downloaded archive, compare the installed source hashes against the wheel and tagged checkout, recompute the 48 reference prices and Greeks with QuantLib, and reconcile the Linux and Windows experiments. Attach the report and original archive to the release and verify both downloads byte for byte.
+9. Reproduce the 117 hits, independently check every endpoint, retain the original grid stream and add a disjoint 10,000-trial calibration study. Verify observation counts, seeds, interval endpoints, miss direction, coverage, uncertainty and the decision from the recorded evidence.
 
 ## Quick start
 
@@ -58,7 +67,7 @@ python -m pip install -e ".[dev]"
 python -m pytest -q
 ruff check src tests
 optionlab price --kind call --spot 100 --strike 100 --years 1 --rate .05 --vol .20 --market 10.450583572185565 --method controlled
-optionlab validate --seed 17 --repetitions 128 --out runs/reference
+optionlab validate --seed 17 --repetitions 512 --out runs/reference
 optionlab verify runs/reference
 ```
 
@@ -99,11 +108,12 @@ Every bumped Monte Carlo payoff reuses the base draw, so the error estimate is c
 
 1. Cross strikes 80, 100 and 120 with maturities 0.25 and 2 years, volatilities 15% and 40%, and rate/yield pairs of −1%/2% and 5%/0%. Spot is 100. Both payoff signs give 48 contracts. The scenario grid uses 65,536 production paths per contract.
 2. Pair calls and puts on identical shocks. Their simulated difference equals the sampled discounted stock less discounted strike. With N antithetic paths, the standard error of this parity residual is 2A sinh(σ²T/2) / √N. Report the standardized residual separately from the deterministic parity checks.
-3. Run 128 independent replications per contract, estimator and budget by default. The three contracts are the one-year 100-strike call at 20% volatility and 5% rate, a six-month 90-strike put at 30% volatility with −1% rate and 2% yield, and a two-year 110-strike call at 35% volatility with 3% rate and 6% yield. Spot is 100 in each case. The three budgets are 1,024, 4,096 and 16,384 production paths. Methods share trial seeds for comparison. Separate trial seeds and independent pilot streams come from NumPy SeedSequence.
+3. Run 512 independent replications per contract, estimator and budget by default. The three contracts are the one-year 100-strike call at 20% volatility and 5% rate, a six-month 90-strike put at 30% volatility with −1% rate and 2% yield, and a two-year 110-strike call at 35% volatility with 3% rate and 6% yield. Spot is 100 in each case. The three budgets are 1,024, 4,096 and 16,384 production paths. Methods share trial seeds for comparison. Separate trial seeds and independent pilot streams come from NumPy SeedSequence.
 4. Estimate the plain method with N independent normals. For the paired methods average payoffs at Z and −Z before estimating standard errors. N paths yield N/2 independent observations. The controlled method fits a separate regression coefficient for price, Delta and Vega on 1,024 independent pilot pairs. Subtract the fitted coefficient times the centered discounted stock in production. Chunked moment updates bound memory.
 5. Compute bias, RMSE, empirical standard deviation, mean reported standard error and empirical coverage. A nominal 95% interval uses a Student-t critical value with independent-observation degrees of freedom. This is an approximation for skewed payoff distributions. A Wilson interval describes uncertainty in observed coverage. A stochastic sample with zero observed variation or no positive price payoffs receives an unresolved flag and no price interval. Unresolved intervals count as coverage misses.
 6. Compare estimator sample variances across replications. The cost-adjusted variance ratio multiplies the raw ratio by N/(N + pilot paths). It measures path efficiency. Runtime also depends on normal generation, memory traffic and hardware.
-7. Evaluate 20 gates, including price bounds, parity, implied-volatility recovery, Greek errors, the finest tree and nine fine-to-coarse RMSE ratios. The RMSE limit is 0.85 across a 16× path increase. The expected asymptotic ratio is 0.25. Coverage and variance reduction are reported as measurements because finite samples can move either way. Inspect individual cells before drawing conclusions.
+7. Evaluate 20 gates, including price bounds, parity, implied-volatility recovery, Greek errors, the finest tree and nine fine-to-coarse RMSE ratios. The RMSE limit is 0.85 across a 16× path increase. The expected asymptotic ratio is 0.25. The 27 grid cells are descriptive. The independent coverage check has its own acceptance criterion.
+8. For full validation the CLI always runs the separate 10,000-trial check. The `--repetitions` argument controls only the grid. Use `--smoke` for a quick CLI check that explicitly skips calibration.
 
 ## Evidence and replay
 
@@ -113,16 +123,17 @@ Every bumped Monte Carlo payoff reuses the base draw, so the error estimate is c
 | `scenarios.csv` | Complete inputs, call/put bounds, parity residuals, implied volatility, analytic and simulated prices and Greeks. |
 | `tree.csv`, `bumps.csv` | Signed errors by adjacent tree depth and finite-difference bump size. |
 | `trials.csv`, `summary.csv` | Trial seeds, independent observation counts, pilot costs, intervals, errors and all 27 aggregate comparisons. Preserve the full integer seed when importing CSV. |
-| `checks.json`, `manifest.json` | Measured values and tolerances, source hashes, package versions, experiment settings and SHA-256 for the seven result files. |
+| `calibration.csv`, `calibration.json` | Independent trial records and coverage diagnostics, including miss direction, empirical spread, RMS estimated standard error, Wilson limits and the pass decision. Full v1.1.0 runs only. |
+| `checks.json`, `manifest.json` | Measured values and tolerances, source hashes, package versions, experiment settings and SHA-256 for each result file. |
 
-The verifier recomputes hashes, trial-index coverage, bias, RMSE and coverage from the saved draws' price estimates. The hosted archive also includes a separate JSON quote, the release image digest and the tagged source revision. Numerical comparisons across platforms should use tolerances.
+The verifier accepts both the original schema and the new full and smoke runs. It checks hashes and seed assignments, rebuilds price intervals from pair counts and standard errors, and recomputes bias, RMSE and coverage. It also checks the Wilson bounds against the calibration tolerance on full runs. The hosted archive also includes a separate JSON quote, the release image digest and the tagged source revision. Numerical comparisons across platforms should use tolerances.
 
 ## Cloud operations and release process
 
 Open [Hosted pricing validation](https://github.com/heytt-satra/optionlab-validation/actions/workflows/validate.yml), select **Run workflow**, use **main** for the workflow and choose the release, replication count and seed. GitHub-hosted Ubuntu runners pull the versioned container by digest, execute the isolated job and retain its artifacts for 30 days. The compute ends with the job. The same workflow accepts a prior release for rollback.
 
 ```sh
-gh workflow run validate.yml --ref main -f release=v1.0.0 -f repetitions=128 -f seed=17
+gh workflow run validate.yml --ref main -f release=v1.1.0 -f repetitions=512 -f seed=17
 gh run list --workflow validate.yml
 gh run download RUN_ID --dir runs/cloud
 ```
@@ -131,7 +142,7 @@ For a Linux or WSL Docker run from the checkout, build the runtime and use the s
 
 ```sh
 docker build --target runtime -t optionlab:local .
-bash ops/run.sh optionlab:local runs-local 128 17
+bash ops/run.sh optionlab:local runs-local 512 17
 ```
 
 A push or pull request starts regression checks. Release tags matching `vX.Y.Z` must match the version in `pyproject.toml`. The delivery job tests the runtime, publishes the GHCR image with a software bill of materials and build provenance, pulls by digest, repeats the offline smoke run and extracts the wheel from that image. The job publishes the wheel, image receipt and checksums to GitHub Releases. Registry authentication uses the scoped GitHub job token. Local pulls from the private registry require package read access.
