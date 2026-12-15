@@ -10,3 +10,103 @@ A reproducible validation lab for European vanilla options under constant volati
 4. Add a JSON quote CLI, 48-contract grid, adjacent-step tree study, bump sweep and independent replication study with Wilson coverage intervals. Save raw trials and an offline report in a new directory, then verify checksums and reconcile summaries.
 5. Build a non-root Linux image with pinned dependencies. Run regression tests in a separate build stage, smoke-test the installed CLI on a read-only filesystem and publish the wheel, image digest, provenance and SBOM. The hosted job pulls by digest and preserves the evidence.
 6. Check put–call parity against the actual simulated stock and its analytic sampling error. Exercise missing-trial detection, test bump sensitivity and add a side-by-side Greek comparison to the HTML report.
+
+## Quick start
+
+Use Python 3.11–3.13 in an activated virtual environment. The pricing runtime requires NumPy and SciPy. The development extra adds pytest, Ruff and the independent QuantLib reference engine.
+
+```sh
+python -m pip install -e ".[dev]"
+python -m pytest -q
+ruff check src tests
+optionlab price --kind call --spot 100 --strike 100 --years 1 --rate .05 --vol .20 --market 10.450583572185565 --method controlled
+optionlab validate --seed 17 --repetitions 128 --out runs/reference
+optionlab verify runs/reference
+```
+
+Open `runs/reference/report.html` directly in a browser. The report is self-contained. Use a fresh output path for each run. A failed numerical gate preserves the completed evidence and returns a nonzero exit status. Invalid inputs fail before publication.
+
+The quote command returns JSON. Add `--dividend .02` for a 2% continuous yield. Supply `--market` to invert a premium, `--steps` for the tree depth, `--paths` for the production budget, `--confidence` for the interval level and `--seed` for replay. Use `--method plain`, `antithetic` or `controlled`. The default is 65,536 antithetic paths and a 2,048-step tree. Paired estimates require even path counts.
+
+```python
+from optionlab.pricing import Option, black_scholes, binomial, greeks
+from optionlab.simulation import simulate
+
+put = Option("put", spot=100, strike=90, years=0.5, rate=-0.01, vol=0.30, dividend=0.02)
+print(black_scholes(put), binomial(put, 2048), greeks(put))
+print(simulate(put, method="controlled", paths=65536, seed=17).price)
+```
+
+## Pricing conventions
+
+The contract is European, with exercise only at maturity. The model assumes frictionless trading, deterministic constant rates and yields, constant lognormal volatility and a strictly positive spot and strike. The caller supplies a year fraction. Settlement calendars, discrete dividends, early exercise, volatility surfaces, jumps and live market feeds are outside the model. The experiments measure numerical and sampling error conditional on these assumptions.
+
+Let A = S exp(−qT) and B = K exp(−rT). The parity identity is C − P = A − B. A call lies between max(A − B, 0) and A. A put lies between max(B − A, 0) and B. The expiry value equals intrinsic value. At zero volatility the discounted payoff is deterministic.
+
+| Engine | Calculation | Validation |
+| --- | --- | --- |
+| Black–Scholes–Merton | Evaluate the out-of-the-money leg with log normal CDFs and a stable exponential difference. Recover intrinsic value by parity. | Compare prices, Delta, Gamma and Vega with QuantLib on 72 contracts, plus reference premiums and strike convexity tests. |
+| Cox–Ross–Rubinstein | Use reciprocal up/down factors and risk-neutral transition probabilities. Two binomial tails value the asset and cash legs. | Compare with explicit backward induction on small trees. Track even and odd depth errors and their average up to 4,096 and 4,097 steps. Reject invalid probabilities and request a finer tree. |
+| Risk-neutral Monte Carlo | Sample the exact discounted terminal stock A exp(σ√T Z − σ²T/2) for a standard normal Z. Discounted strike is B. | Compare with the analytic expectation, check the discounted stock moment and report repeated-sample error and coverage. Exact terminal sampling removes time-discretization error for these payoffs. |
+
+The analytic and fast tree routines use parity internally. Their parity residuals measure consistency. Independent reference prices, full rollback and the Monte Carlo stock-moment diagnostic provide complementary tests. The textbook call with spot 60 and strike 65 uses the reference value 2.1334 from the QuantLib European option fixtures. [QuantLib reference cases](https://github.com/lballabio/QuantLib/blob/master/test-suite/europeanoption.cpp)
+
+## Greeks and inversion
+
+Delta is the price change per unit of spot. Gamma measures the spot curvature. Vega measures a 1.0 change in decimal volatility. Divide by 100 for one volatility point. The default symmetric bumps are 0.1% of spot and 0.0001 absolute volatility. Adjust them with `--spot-bump` and `--vol-bump`. Volatility uses a forward difference if a central bump would cross zero. At a deterministic payoff kink the analytic convention uses midpoint Delta, undefined Gamma and right-hand Vega.
+
+Every bumped Monte Carlo payoff reuses the base draw, so the error estimate is calculated from paired payoff differences. Its interval quantifies sampling uncertainty in the bumped derivative. The six-size analytic bump sweep isolates finite-difference bias and cancellation. Brent's method brackets implied volatility from zero, expanding the upper bracket as needed. The lower price bound gives zero implied volatility. Expired options and premiums at or above the upper bound have no identifiable finite solution. Extreme inputs can lose time value at floating-point precision. The implementation rejects total volatility above 30 and discount exponents outside ±600.
+
+## Experiment protocol
+
+1. Cross strikes 80, 100 and 120 with maturities 0.25 and 2 years, volatilities 15% and 40%, and rate/yield pairs of −1%/2% and 5%/0%. Spot is 100. Both payoff signs give 48 contracts. The scenario grid uses 65,536 production paths per contract.
+2. Pair calls and puts on identical shocks. Their simulated difference equals the sampled discounted stock less discounted strike. With N antithetic paths, the standard error of this parity residual is 2A sinh(σ²T/2) / √N. Report the standardized residual separately from the deterministic parity checks.
+3. Run 128 independent replications per contract, estimator and budget by default. The three contracts are the one-year 100-strike call at 20% volatility and 5% rate, a six-month 90-strike put at 30% volatility with −1% rate and 2% yield, and a two-year 110-strike call at 35% volatility with 3% rate and 6% yield. Spot is 100 in each case. The three budgets are 1,024, 4,096 and 16,384 production paths. Methods share trial seeds for comparison. Separate trial seeds and independent pilot streams come from NumPy SeedSequence.
+4. Estimate the plain method with N independent normals. For the paired methods average payoffs at Z and −Z before estimating standard errors. N paths yield N/2 independent observations. The controlled method fits a separate regression coefficient for price, Delta and Vega on 1,024 independent pilot pairs. Subtract the fitted coefficient times the centered discounted stock in production. Chunked moment updates bound memory.
+5. Compute bias, RMSE, empirical standard deviation, mean reported standard error and empirical coverage. A nominal 95% interval uses a Student-t critical value with independent-observation degrees of freedom. This is an approximation for skewed payoff distributions. A Wilson interval describes uncertainty in observed coverage. A stochastic sample with zero observed variation or no positive price payoffs receives an unresolved flag and no price interval. Unresolved intervals count as coverage misses.
+6. Compare estimator sample variances across replications. The cost-adjusted variance ratio multiplies the raw ratio by N/(N + pilot paths). It measures path efficiency. Runtime also depends on normal generation, memory traffic and hardware.
+7. Evaluate 20 gates, including price bounds, parity, implied-volatility recovery, Greek errors, the finest tree and nine fine-to-coarse RMSE ratios. The RMSE limit is 0.85 across a 16× path increase. The expected asymptotic ratio is 0.25. Coverage and variance reduction are reported as measurements because finite samples can move either way. Inspect individual cells before drawing conclusions.
+
+## Evidence and replay
+
+| File | Purpose |
+| --- | --- |
+| `report.html` | Offline tables of estimation error, interval coverage, tree convergence, Greeks and validation outcomes. |
+| `scenarios.csv` | Complete inputs, call/put bounds, parity residuals, implied volatility, analytic and simulated prices and Greeks. |
+| `tree.csv`, `bumps.csv` | Signed errors by adjacent tree depth and finite-difference bump size. |
+| `trials.csv`, `summary.csv` | Trial seeds, independent observation counts, pilot costs, intervals, errors and all 27 aggregate comparisons. Preserve the full integer seed when importing CSV. |
+| `checks.json`, `manifest.json` | Measured values and tolerances, source hashes, package versions, experiment settings and SHA-256 for the seven result files. |
+
+The verifier recomputes hashes, trial-index coverage, bias, RMSE and coverage from the saved draws' price estimates. The hosted archive also includes a separate JSON quote, the release image digest and the tagged source revision. Numerical comparisons across platforms should use tolerances.
+
+## Cloud operations and release process
+
+Open [Hosted pricing validation](https://github.com/heytt-satra/optionlab-validation/actions/workflows/validate.yml), select **Run workflow**, use **main** for the workflow and choose the release, replication count and seed. GitHub-hosted Ubuntu runners pull the versioned container by digest, execute the isolated job and retain its artifacts for 30 days. The compute ends with the job. The same workflow accepts a prior release for rollback.
+
+```sh
+gh workflow run validate.yml --ref main -f release=v1.0.0 -f repetitions=128 -f seed=17
+gh run list --workflow validate.yml
+gh run download RUN_ID --dir runs/cloud
+```
+
+For a Linux or WSL Docker run from the checkout, build the runtime and use the same runner script as CI.
+
+```sh
+docker build --target runtime -t optionlab:local .
+bash ops/run.sh optionlab:local runs-local 128 17
+```
+
+A push or pull request starts regression checks. Release tags matching `vX.Y.Z` must match the version in `pyproject.toml`. The delivery job tests the runtime, publishes the GHCR image with a software bill of materials and build provenance, pulls by digest, repeats the offline smoke run and extracts the wheel from that image. The job publishes the wheel, image receipt and checksums to GitHub Releases. Registry authentication uses the scoped GitHub job token. Local pulls from the private registry require package read access.
+
+A nonzero validation exit requires inspecting the failed checks and preserving that run's seed. Reproduce it before changing tolerances. Use a new output directory for retries. Release workflows and the run script live in [GitHub Actions](.github/workflows) and [ops/run.sh](ops/run.sh).
+
+## Technology inventory
+
+| Layer | Tools |
+| --- | --- |
+| Modeling | Python, NumPy, SciPy special functions, distributions and root finding |
+| Independent verification | QuantLib Python bindings, pytest, NumPy testing, Ruff |
+| Experiment records | Python dataclasses, argparse, CSV, JSON, HTML, SHA-256 |
+| Packaging and delivery | setuptools, pip, uv, Git, Docker, Buildx, GitHub Actions, GHCR and GitHub Releases |
+
+Explore [pricing](src/optionlab/pricing.py), [bump conventions](src/optionlab/differences.py), [simulation](src/optionlab/simulation.py), [experiment definitions](src/optionlab/experiments.py) and the [CLI](src/optionlab/cli.py).
