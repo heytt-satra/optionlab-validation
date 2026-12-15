@@ -2,6 +2,7 @@
 
 from dataclasses import asdict, replace
 from itertools import product
+from math import exp, sinh, sqrt
 
 import numpy as np
 from scipy.stats import binomtest
@@ -63,6 +64,17 @@ def scenario_results(paths, seed):
             for metric, value in asdict(getattr(mc, name)).items():
                 row[f"mc_{name}_{metric}"] = value
         rows.append(row)
+    # A call and put use the same shocks. Their difference is the discounted
+    # stock minus discounted strike, so the covariance is known exactly.
+    for call, put in zip(rows[::2], rows[1::2], strict=True):
+        a = call["spot"] * exp(-call["dividend"] * call["years"])
+        b = call["strike"] * exp(-call["rate"] * call["years"])
+        residual = call["mc_price_value"] - put["mc_price_value"] - (a - b)
+        parity_se = 2 * a * sinh(call["vol"] ** 2 * call["years"] / 2) / sqrt(paths)
+        for row in (call, put):
+            row.update(
+                mc_parity_residual=residual, mc_parity_se=parity_se, mc_parity_z=residual / parity_se
+            )
     return rows
 
 
@@ -177,6 +189,13 @@ def diagnostics(scenarios, trees, bumps, summaries):
 
     for key in ("parity_residual", "crr_parity_residual"):
         limit(key, max(abs(r[key]) for r in scenarios), 1e-10)
+    limit("paired_stock_martingale_max_abs_z", max(abs(r["mc_parity_z"]) for r in scenarios), 8.0)
+    for name in ("delta", "vega"):
+        limit(
+            "bump_sweep_" + name + "_error",
+            max(abs(r[name + "_error"]) for r in bumps if r["absolute_vol_bump"] == 0.0001),
+            1e-5,
+        )
     for key in ("analytic_price", "crr_price"):
         limit(
             key + "_bound_violation",

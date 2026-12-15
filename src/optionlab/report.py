@@ -88,6 +88,44 @@ b{{color:#07665b}}@media print{{main{{padding:0}}body{{background:white}}th,td{{
             ],
         )
     )
+    sections.append(
+        "<h2>Delta and Vega across maturities</h2><p>Spot and strike 100, rate 5%, dividend yield 0%. Each simulation uses 65,536 antithetic paths. Vega is per unit of volatility. Divide by 100 for a one-point change.</p>"
+    )
+    sections.append(
+        table(
+            [
+                "Contract",
+                "Years",
+                "Volatility",
+                "Exact Δ",
+                "Bumped Δ",
+                "MC Δ",
+                "Exact Vega",
+                "Bumped Vega",
+                "MC Vega",
+            ],
+            [
+                (
+                    r["kind"].title(),
+                    r["years"],
+                    f"{r['vol']:.0%}",
+                    *[
+                        f"{r[k]:.6f}"
+                        for k in (
+                            "analytic_delta",
+                            "fd_delta",
+                            "mc_delta_value",
+                            "analytic_vega",
+                            "fd_vega",
+                            "mc_vega_value",
+                        )
+                    ],
+                )
+                for r in scenarios
+                if r["strike"] == 100 and r["rate"] == 0.05
+            ],
+        )
+    )
     sections.append("<h2>Validation checks</h2>")
     sections.append(
         table(
