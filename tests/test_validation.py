@@ -27,9 +27,9 @@ def test_common_shock_parity_matches_realized_stock():
 
 def test_report_replay_detects_corruption_and_reconciles_counts(tmp_path):
     folder = tmp_path / "study"
-    run(folder, 17, 16)
+    run(folder, 17, 16, smoke=True)
     with pytest.raises(FileExistsError):
-        run(folder, 17, 16)
+        run(folder, 17, 16, smoke=True)
     trials = folder / "trials.csv"
     trials.write_bytes(trials.read_bytes().rsplit(b"\n", 2)[0] + b"\n")
     with pytest.raises(ValueError, match="checksum mismatch"):

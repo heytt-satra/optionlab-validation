@@ -4,13 +4,13 @@ on:
     inputs:
       release:
         description: Published version
-        default: v1.0.0
+        default: v1.1.0
         required: true
       repetitions:
-        description: Independent trials per cell
+        description: Grid trials per cell, plus 10,000 independent calibration trials
         type: choice
         options: ["32", "128", "512"]
-        default: "128"
+        default: "512"
       seed:
         description: Nonnegative integer seed
         default: "17"

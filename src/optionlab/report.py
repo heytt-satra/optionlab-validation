@@ -11,12 +11,25 @@ def table(headers, rows):
     )
 
 
-def render(config, scenarios, trees, summaries, checks):
+def render(config, scenarios, trees, summaries, checks, audit):
     budget = max(config["budgets"])
     finest = [r for r in summaries if r["paths"] == budget]
     reference = [r for r in summaries if r["case"] == "ATM call"]
     ok = sum(c["passed"] for c in checks)
-    result = "Passed" if ok == len(checks) else "Review required"
+    result = "Passed" if ok == len(checks) and (audit is None or audit["passed"]) else "Review required"
+    calibration = "<p>Smoke run only. Independent interval calibration was skipped.</p>"
+    if audit:
+        verdict = "Pass" if audit["passed"] else "Review required"
+        calibration = f"""<h2>Independent coverage check · {verdict}</h2>
+        <p>The controlled at-the-money call covered the analytic price in
+        <b>{audit["hits"]:,} of {audit["repetitions"]:,} trials ({audit["coverage"]:.2%})</b>.
+        The 95% Wilson interval for coverage was {audit["coverage_low"]:.2%}–{audit["coverage_high"]:.2%}.
+        The check requires the entire interval to fall between 94% and 96%.</p>
+        <p>Each trial used 8,192 production pairs and 1,024 independent pilot pairs.
+        The empirical standard deviation was {audit["empirical_sd"]:.6f} and the root mean square
+        of the estimated standard errors was {audit["rms_se"]:.6f}. Intervals below the price
+        numbered {audit["below"]}, with {audit["above"]} above it and {audit["unresolved"]} unresolved.
+        The grid below uses a separate random stream.</p>"""
     sections = [
         f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>OptionLab · European pricing validation</title>
@@ -31,6 +44,7 @@ th:first-child,td:first-child{{text-align:left}}tr:nth-child(even){{background:#
 b{{color:#07665b}}@media print{{main{{padding:0}}body{{background:white}}th,td{{font-size:10px;padding:5px}}tr,h2{{break-inside:avoid}}h2{{break-after:avoid}}}}
 </style><main><header><div class="label">OPTIONLAB &nbsp; / &nbsp; EUROPEAN VANILLAS</div>
 <h1>Pricing validation</h1><p><b>{result} · {ok} of {len(checks)} checks</b> &nbsp; {len(scenarios)} contracts · {config["repetitions"]} replications per cell · seed {config["seed"]}</p></header>
+{calibration}
 <h2>Monte Carlo at {budget:,} production paths</h2>
 <p>RMSE measures price error across independent replications. Coverage is the share of nominal 95% intervals containing the analytic value. The range beside coverage is a 95% Wilson interval for that share.</p>"""
     ]

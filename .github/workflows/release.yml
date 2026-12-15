@@ -30,7 +30,7 @@ jobs:
           load: true
           tags: optionlab:ci
       - name: Exercise the offline CLI and verify the smoke report
-        run: bash ops/run.sh optionlab:ci "$RUNNER_TEMP/smoke" 16 17
+        run: bash ops/run.sh optionlab:ci "$RUNNER_TEMP/smoke" 16 17 --smoke
   publish:
     needs: verify
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
@@ -66,7 +66,7 @@ jobs:
         run: |
           image="ghcr.io/$GITHUB_REPOSITORY@$DIGEST"
           docker pull "$image"
-          bash ops/run.sh "$image" "$RUNNER_TEMP/release-test" 16 17
+          bash ops/run.sh "$image" "$RUNNER_TEMP/release-test" 16 17 --smoke
           mkdir assets
           id=$(docker create "$image")
           docker cp "$id:/opt/wheels/." assets/

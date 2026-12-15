@@ -16,7 +16,18 @@ import numpy as np
 import scipy
 
 from .differences import Bumps, finite_difference
-from .experiments import CASES, STEPS, convergence, diagnostics, replications, scenario_results
+from .experiments import (
+    AUDIT_SIZE,
+    CASES,
+    STEPS,
+    TARGET,
+    calibration,
+    convergence,
+    diagnostics,
+    replications,
+    scenario_results,
+)
+from .verification import verify_audit, verify_intervals
 from .pricing import Option, binomial, black_scholes, bounds, greeks, implied_vol
 from .report import render
 from .simulation import METHODS, simulate
@@ -68,7 +79,7 @@ def quote(args):
     print(encode(output), end="")
 
 
-def run(directory, seed, repetitions):
+def run(directory, seed, repetitions, *, smoke=False):
     if seed < 0 or not 16 <= repetitions <= 4096:
         raise ValueError("seed must be nonnegative and repetitions in [16,4096]")
     if directory.exists():
@@ -78,7 +89,9 @@ def run(directory, seed, repetitions):
         repetitions=repetitions,
         budgets=[1024, 4096, 16384],
         grid_paths=65536,
-        confidence=0.95,
+        confidence=TARGET,
+        mode="smoke" if smoke else "full",
+        audit_repetitions=0 if smoke else AUDIT_SIZE,
         pilot_pairs=1024,
         bumps=asdict(Bumps()),
         tree_steps=STEPS,
@@ -88,26 +101,32 @@ def run(directory, seed, repetitions):
     trees, bumps = convergence()
     summaries, trials = replications(seed, repetitions, config["budgets"])
     checks = diagnostics(scenarios, trees, bumps, summaries)
+    audit, audit_rows = (None, []) if smoke else calibration(seed)
     directory.parent.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(dir=directory.parent, prefix=".optionlab-"))
     try:
         for name, rows in (
+            ("calibration", audit_rows),
             ("scenarios", scenarios),
             ("tree", trees),
             ("bumps", bumps),
             ("summary", summaries),
             ("trials", trials),
         ):
+            if not rows:
+                continue
             with (stage / f"{name}.csv").open("w", newline="", encoding="utf-8") as f:
                 writer = csv.DictWriter(f, fieldnames=list(rows[0]), lineterminator="\n")
                 writer.writeheader()
                 writer.writerows(rows)
+        if audit:
+            (stage / "calibration.json").write_text(encode(audit), encoding="utf-8")
         (stage / "checks.json").write_text(encode(checks), encoding="utf-8")
         (stage / "report.html").write_text(
-            render(config, scenarios, trees, summaries, checks), encoding="utf-8"
+            render(config, scenarios, trees, summaries, checks, audit), encoding="utf-8"
         )
         manifest = dict(
-            schema=1,
+            schema=2,
             config=config,
             environment=dict(
                 python=platform.python_version(),
@@ -117,7 +136,7 @@ def run(directory, seed, repetitions):
                 optionlab=version("optionlab-validation"),
             ),
             source={p.name: digest(p) for p in sorted(Path(__file__).parent.glob("*.py"))},
-            artifacts={name: digest(stage / name) for name in sorted(FILES)},
+            artifacts={p.name: digest(p) for p in sorted(stage.iterdir())},
         )
         (stage / "manifest.json").write_text(encode(manifest), encoding="utf-8")
         stage.rename(directory)
@@ -129,12 +148,20 @@ def run(directory, seed, repetitions):
 
 def verify(directory):
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
-    if manifest.get("schema") != 1 or set(manifest["artifacts"]) != FILES:
+    config = manifest["config"]
+    schema = manifest.get("schema")
+    full = schema == 2 and config.get("mode") == "full"
+    expected_files = FILES | ({"calibration.json", "calibration.csv"} if full else set())
+    if schema == 2 and (
+        config.get("mode") not in ("smoke", "full")
+        or config.get("audit_repetitions") != (AUDIT_SIZE if full else 0)
+    ):
+        raise ValueError("invalid calibration protocol")
+    if schema not in (1, 2) or set(manifest["artifacts"]) != expected_files:
         raise ValueError("unexpected manifest schema or file set")
     for name, expected in manifest["artifacts"].items():
         if digest(directory / name) != expected:
             raise ValueError(f"checksum mismatch: {name}")
-    config = manifest["config"]
 
     def records(name):
         with (directory / name).open(encoding="utf-8", newline="") as file:
@@ -154,21 +181,15 @@ def verify(directory):
     for row in summaries:
         key = (row["case"], row["paths"], row["method"])
         group = groups.pop(key)
-        if sorted(int(t["trial"]) for t in group) != list(range(config["repetitions"])):
-            raise ValueError(f"incomplete trials in {key}")
-        errors = np.array([float(t["value"]) - float(t["reference"]) for t in group])
-        covered = sum(
-            t["low"] != "" and float(t["low"]) <= float(t["reference"]) <= float(t["high"])
-            for t in group
-        )
-        np.testing.assert_allclose(
-            [float(row["rmse"]), float(row["coverage"]), float(row["bias"])],
-            [np.sqrt(np.mean(errors**2)), covered / len(group), np.mean(errors)],
-            rtol=1e-10,
-            atol=1e-12,
-        )
+        verify_intervals(group, row, config, audit=False)
     if groups:
         raise ValueError("missing summary cells")
+    if full:
+        audit = json.loads((directory / "calibration.json").read_text(encoding="utf-8"))
+        verify_audit(records("calibration.csv"), audit, config)
+        print(f"Independent coverage: {audit['hits']}/{AUDIT_SIZE} ({audit['coverage']:.2%})")
+    else:
+        print("Coverage audit absent (legacy or smoke run)")
     checks = json.loads((directory / "checks.json").read_text(encoding="utf-8"))
     failures = [r["check"] for r in checks if not r["passed"] or r["observed"] > r["maximum"]]
     if not checks or failures:
@@ -197,7 +218,10 @@ def main():
     experiment = sub.add_parser("validate", help="run contract grid and replication studies")
     experiment.add_argument("--out", type=Path, required=True)
     experiment.add_argument("--seed", type=int, default=17)
-    experiment.add_argument("--repetitions", type=int, default=128)
+    experiment.add_argument("--repetitions", type=int, default=512, help="trials per grid cell")
+    experiment.add_argument(
+        "--smoke", action="store_true", help="skip the independent calibration study"
+    )
     check = sub.add_parser(
         "verify", help="rehash files and reconcile summaries to independent replications"
     )
@@ -207,7 +231,7 @@ def main():
         if args.command == "price":
             quote(args)
         elif args.command == "validate":
-            run(args.out, args.seed, args.repetitions)
+            run(args.out, args.seed, args.repetitions, smoke=args.smoke)
         else:
             verify(args.directory)
     except (ArithmeticError, ValueError, OSError, KeyError, AssertionError) as exc:

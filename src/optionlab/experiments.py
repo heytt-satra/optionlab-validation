@@ -131,6 +131,7 @@ def summarize(label, paths, method, records):
         rmse=float(np.sqrt(np.mean(errors**2))),
         empirical_sd=float(errors.std(ddof=1)),
         mean_se=float(np.mean([r["se"] for r in records])),
+        hits=covered,
         coverage=covered / n,
         coverage_low=interval.low,
         coverage_high=interval.high,
@@ -138,37 +139,78 @@ def summarize(label, paths, method, records):
     )
 
 
+GRID_STREAM = 910
+AUDIT_STREAM = 911
+AUDIT_SIZE = 10_000
+AUDIT_PATHS = 16_384
+TARGET = 0.95
+MARGIN = 0.01
+
+
+def trial_seed(seed, stream, scenario, paths, trial):
+    sequence = np.random.SeedSequence([seed, stream, scenario, paths, trial])
+    return int(sequence.generate_state(1, dtype=np.uint64)[0])
+
+
+def price_trials(label, option, scenario, paths, method, seed, repetitions, stream):
+    truth = black_scholes(option)
+    results = []
+    for trial in range(repetitions):
+        # Share shocks across methods within the grid, but reserve a separate stream for confirmation.
+        child = trial_seed(seed, stream, scenario, paths, trial)
+        estimate = simulate(option, paths=paths, method=method, seed=child, confidence=TARGET)
+        price = estimate.price
+        results.append(
+            dict(
+                case=label,
+                paths=paths,
+                method=method,
+                trial=trial,
+                seed=child,
+                pilot_paths=estimate.pilot_paths,
+                observations=estimate.observations,
+                reference=truth,
+                **asdict(price),
+                error=price.value - truth,
+                covered=price.low is not None and price.low <= truth <= price.high,
+            )
+        )
+    return results
+
+
+def audit_summary(records):
+    summary = summarize("ATM call", AUDIT_PATHS, "controlled", records)
+    n = len(records)
+    summary.update(
+        nominal=TARGET,
+        margin=MARGIN,
+        stream=AUDIT_STREAM,
+        below=sum(r["high"] is not None and r["high"] < r["reference"] for r in records),
+        above=sum(r["low"] is not None and r["low"] > r["reference"] for r in records),
+        rms_se=float(np.sqrt(np.mean([r["se"] ** 2 for r in records]))),
+        exact_p=binomtest(summary["hits"], n, TARGET).pvalue,
+        passed=bool(
+            summary["coverage_low"] >= TARGET - MARGIN and summary["coverage_high"] <= TARGET + MARGIN
+        ),
+    )
+    return summary
+
+
+def calibration(seed):
+    rows = price_trials(
+        "ATM call", REFERENCE, 0, AUDIT_PATHS, "controlled", seed, AUDIT_SIZE, AUDIT_STREAM
+    )
+    return audit_summary(rows), rows
+
+
 def replications(seed, repetitions, budgets):
     summaries = []
     trials = []
     for scenario, (label, o) in enumerate(CASES.items()):
-        truth = black_scholes(o)
         for paths in budgets:
             comparison = []
             for method in METHODS:
-                results = []
-                for trial in range(repetitions):
-                    # Each trial has an independent stream. Methods share the same seed by design.
-                    stream = np.random.SeedSequence([seed, 910, scenario, paths, trial])
-                    trial_seed = int(stream.generate_state(1, dtype=np.uint64)[0])
-                    estimate = simulate(o, paths=paths, method=method, seed=trial_seed)
-                    price = estimate.price
-                    covered = price.low is not None and price.low <= truth <= price.high
-                    results.append(
-                        dict(
-                            case=label,
-                            paths=paths,
-                            method=method,
-                            trial=trial,
-                            seed=trial_seed,
-                            pilot_paths=estimate.pilot_paths,
-                            observations=estimate.observations,
-                            reference=truth,
-                            **asdict(price),
-                            error=price.value - truth,
-                            covered=covered,
-                        )
-                    )
+                results = price_trials(label, o, scenario, paths, method, seed, repetitions, GRID_STREAM)
                 trials.extend(results)
                 comparison.append(summarize(label, paths, method, results))
             for row in comparison:
